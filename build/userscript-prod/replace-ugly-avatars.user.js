@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name                 Replace Ugly Avatars Plus - [20260506] v1.0.0
-// @name:zh-CN           赐你个头像吧 Plus - [20260506] v1.0.0
+// @name                 Replace Ugly Avatars Plus - [20260613] v1.0.0
+// @name:zh-CN           赐你个头像吧 Plus - [20260613] v1.0.0
 // @description          🖼️ Replace avatars on V2EX/linux.do/Discord/Telegram with random or custom images, manage per-user overrides, and preview original avatar for 3 seconds with one click before auto-restore.
 // @description:zh-CN    🖼️ 在 V2EX/linux.do/Discord/Telegram 自动或手动替换头像，支持随机风格与自定义图片、按用户管理记录，并支持一键预览原头像 3 秒后自动恢复。
 // @namespace            https://github.com/0-V-linuxdo/replace-ugly-avatars
-// @version              [20260506] v1.0.0
-// @update-log           [20260506] v1.0.0 - Enforce strict one-to-one Discord avatar mapping by using only snowflake user IDs, including UID extraction from avatar URLs and message author DOM, while filtering legacy non-UID Discord records.
+// @version              [20260613] v1.0.0
+// @update-log           [20260613] v1.0.0 - Restored the GM_addElement helper signature and fallback attribute handling so settings, style injection, and avatar hover controls render correctly in Tabbit/Violentmonkey.
 // @license              MIT
 // @match                https://*.discord.com/*
 // @match                https://web.telegram.org/*
@@ -608,30 +608,33 @@
               : getRootElement(2)
           }
           if (typeof tagName === "string") {
+            const originalAttributes = attributes
+            let attributes1
             let attributes2
             if (attributes) {
               const entries1 = []
               const entries2 = []
               for (const entry of Object.entries(attributes)) {
-                if (/^(on\w+|innerHTML)$/.test(entry[0])) {
+                if (/^(on\w+|innerHTML|class|data-.+)$/.test(entry[0])) {
                   entries2.push(entry)
                 } else {
                   entries1.push(entry)
                 }
               }
-              attributes = Object.fromEntries(entries1)
+              attributes1 = Object.fromEntries(entries1)
               attributes2 = Object.fromEntries(entries2)
             }
             try {
-              const element = GM_addElement(null, tagName, attributes)
+              const element = GM_addElement(tagName, attributes1 || {})
+              if (!element) {
+                return addElement(parentNode, tagName, originalAttributes)
+              }
               setAttributes(element, attributes2)
               parentNode.append(element)
               return element
             } catch (error) {
               console.error("GM_addElement error:", error)
-              const element = addElement(parentNode, tagName, attributes)
-              setAttributes(element, attributes2)
-              return element
+              return addElement(parentNode, tagName, originalAttributes)
             }
           }
           setAttributes(tagName, attributes)
@@ -1738,54 +1741,63 @@
       });
   }
 
-  class AvatarManager {
-      constructor() {
-          this.modal = null;
-          this.avatarData = {};
-          this.selectedUsers = new Set();
-          this.currentView = 'currentPage';
-          this.storageKey = storageKey4;
+	  class AvatarManager {
+	      constructor() {
+	          this.host = null;
+	          this.root = null;
+	          this.modal = null;
+	          this.avatarData = {};
+	          this.selectedUsers = new Set();
+	          this.currentView = 'currentPage';
+	          this.storageKey = storageKey4;
           this.init();
       }
 
-      init() {
-          this.injectStyles();
-          this.createModal();
-          this.bindEvents();
-      }
+	      init() {
+	          this.createModal();
+	          this.bindEvents();
+	      }
 
-      injectStyles() {
-          const styles = `
-              :root {
-                  --am-bg-primary: #ffffff; --am-bg-secondary: #f8f9fa; --am-bg-tertiary: #e9ecef; --am-bg-info: #d1ecf1;
-                  --am-text-primary: #212529; --am-text-secondary: #6c757d; --am-text-tertiary: #999999; --am-text-info: #0c5460;
-                  --am-border-color: #dee2e6; --am-hover-bg: #e9ecef; --am-accent-color: #007bff;
-                  --am-accent-hover: #0056b3; --am-danger-color: #dc3545; --am-danger-hover: #c82333;
-              }
-              html.theme-dark, body.theme-dark, html.dark, body.dark, html.dark-mode, body.dark-mode, html[data-theme="dark"], body[data-theme="dark"], html[data-color-scheme="dark"], body[data-color-scheme="dark"] {
-                  --am-bg-primary: #1e1f22; --am-bg-secondary: #2b2d31; --am-bg-tertiary: #313338; --am-bg-info: #2c4a6b;
-                  --am-text-primary: #dbdee1; --am-text-secondary: #b5bac1; --am-text-tertiary: #999999; --am-text-info: #a8c8ec;
-                  --am-border-color: #404040; --am-hover-bg: #3a3a3a; --am-accent-color: #5865f2;
-                  --am-accent-hover: #4752c4; --am-danger-color: #f23f42; --am-danger-hover: #c93033;
-              }
-              @media (prefers-color-scheme: dark) {
-                  :root:not(.theme-light):not(.theme-dark) {
-                      --am-bg-primary: #1e1f22; --am-bg-secondary: #2b2d31; --am-bg-tertiary: #313338; --am-bg-info: #2c4a6b;
-                      --am-text-primary: #dbdee1; --am-text-secondary: #b5bac1; --am-text-tertiary: #999999; --am-text-info: #a8c8ec;
-                      --am-border-color: #404040; --am-hover-bg: #3a3a3a; --am-accent-color: #5865f2;
-                      --am-accent-hover: #4752c4; --am-danger-color: #f23f42; --am-danger-hover: #c93033;
-                  }
-              }
-              html.rua-modal-open { overflow: hidden !important; }
-              #avatar-manager-modal {
-                  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-                  background-color: rgba(0, 0, 0, 0.6); backdrop-filter: blur(4px); z-index: 100001;
-                  display: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-              }
-              #avatar-manager-content {
-                  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-                  width: 90%; max-width: 800px; max-height: 90%; min-height: 550px;
-                  background-color: var(--am-bg-primary); border-radius: 12px;
+	      getStyles(useShadow = true) {
+	          const hostSelector = useShadow ? ':host' : '#rua-avatar-manager-host';
+	          const darkHostSelector = useShadow
+	              ? ':host-context(html.theme-dark), :host-context(body.theme-dark), :host-context(html.dark), :host-context(body.dark), :host-context(html.dark-mode), :host-context(body.dark-mode), :host-context(html[data-theme="dark"]), :host-context(body[data-theme="dark"]), :host-context(html[data-color-scheme="dark"]), :host-context(body[data-color-scheme="dark"])'
+	              : 'html.theme-dark #rua-avatar-manager-host, body.theme-dark #rua-avatar-manager-host, html.dark #rua-avatar-manager-host, body.dark #rua-avatar-manager-host, html.dark-mode #rua-avatar-manager-host, body.dark-mode #rua-avatar-manager-host, html[data-theme="dark"] #rua-avatar-manager-host, body[data-theme="dark"] #rua-avatar-manager-host, html[data-color-scheme="dark"] #rua-avatar-manager-host, body[data-color-scheme="dark"] #rua-avatar-manager-host';
+	          return `
+	              ${hostSelector} {
+	                  all: initial;
+	                  --am-bg-primary: #ffffff; --am-bg-secondary: #f8f9fa; --am-bg-tertiary: #e9ecef; --am-bg-info: #d1ecf1;
+	                  --am-text-primary: #212529; --am-text-secondary: #6c757d; --am-text-tertiary: #999999; --am-text-info: #0c5460;
+	                  --am-border-color: #dee2e6; --am-hover-bg: #e9ecef; --am-accent-color: #007bff;
+	                  --am-accent-hover: #0056b3; --am-danger-color: #dc3545; --am-danger-hover: #c82333;
+	                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	              }
+	              ${darkHostSelector} {
+	                  --am-bg-primary: #1e1f22; --am-bg-secondary: #2b2d31; --am-bg-tertiary: #313338; --am-bg-info: #2c4a6b;
+	                  --am-text-primary: #dbdee1; --am-text-secondary: #b5bac1; --am-text-tertiary: #999999; --am-text-info: #a8c8ec;
+	                  --am-border-color: #404040; --am-hover-bg: #3a3a3a; --am-accent-color: #5865f2;
+	                  --am-accent-hover: #4752c4; --am-danger-color: #f23f42; --am-danger-hover: #c93033;
+	              }
+	              @media (prefers-color-scheme: dark) {
+	                  ${hostSelector} {
+	                      --am-bg-primary: #1e1f22; --am-bg-secondary: #2b2d31; --am-bg-tertiary: #313338; --am-bg-info: #2c4a6b;
+	                      --am-text-primary: #dbdee1; --am-text-secondary: #b5bac1; --am-text-tertiary: #999999; --am-text-info: #a8c8ec;
+	                      --am-border-color: #404040; --am-hover-bg: #3a3a3a; --am-accent-color: #5865f2;
+	                      --am-accent-hover: #4752c4; --am-danger-color: #f23f42; --am-danger-hover: #c93033;
+	                  }
+	              }
+	              #avatar-manager-modal {
+	                  position: fixed; inset: 0; width: 100vw; height: 100vh;
+	                  margin: 0; padding: 0; border: 0; background-color: rgba(0, 0, 0, 0.6);
+	                  backdrop-filter: blur(4px); display: block; overflow: hidden;
+	                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	                  color: var(--am-text-primary); line-height: normal;
+	              }
+	              #avatar-manager-modal, #avatar-manager-modal * { box-sizing: border-box; }
+	              #avatar-manager-content {
+	                  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+	                  width: 90%; max-width: 800px; max-height: 90%; min-height: 550px;
+	                  background-color: var(--am-bg-primary); border-radius: 12px;
                   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3); overflow: hidden;
                   display: flex; flex-direction: column; color: var(--am-text-primary);
               }
@@ -1863,20 +1875,49 @@
               .url-status-valid { color: var(--am-accent-color); }
               .url-status-invalid { color: var(--am-danger-color); }
               .url-status-checking { color: var(--am-text-tertiary); }
-              @media (max-width: 768px) {
-                  .avatar-manager-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
-                  .avatar-manager-toolbar-right { justify-content: space-between; width: 100%; }
-              }
-          `;
-          addStyle(styles);
-      }
+	              @media (max-width: 768px) {
+	                  #avatar-manager-content { width: calc(100vw - 20px); max-height: calc(100vh - 20px); min-height: 0; }
+	                  .avatar-manager-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
+	                  .avatar-manager-toolbar-right { justify-content: space-between; width: 100%; }
+	              }
+	          `;
+	      }
 
-      createModal() {
-          this.modal = document.createElement('div');
-          this.modal.id = 'avatar-manager-modal';
-          this.modal.innerHTML = `
-              <div id="avatar-manager-content">
-                  <div class="avatar-manager-header">
+	      createModal() {
+	          this.host = document.createElement('div');
+	          this.host.id = 'rua-avatar-manager-host';
+	          this.host.style.cssText = [
+	              'position: fixed !important',
+	              'inset: 0 !important',
+	              'width: 100vw !important',
+	              'height: 100vh !important',
+	              'z-index: 2147483647 !important',
+	              'display: none',
+	              'pointer-events: none',
+	              'margin: 0 !important',
+	              'padding: 0 !important',
+	              'border: 0 !important',
+	              'background: transparent !important',
+	              'contain: layout style paint'
+	          ].join('; ');
+	          this.root = this.host;
+	          if (this.host.attachShadow) {
+	              try {
+	                  this.root = this.host.attachShadow({ mode: 'open' });
+	              } catch (error) {
+	                  console.warn('Avatar manager shadow root fallback:', error);
+	              }
+	          }
+
+	          const style = document.createElement('style');
+	          style.textContent = this.getStyles(this.root !== this.host);
+	          this.root.append(style);
+
+	          this.modal = document.createElement('div');
+	          this.modal.id = 'avatar-manager-modal';
+	          this.modal.innerHTML = `
+	              <div id="avatar-manager-content">
+	                  <div class="avatar-manager-header">
                       <h2 class="avatar-manager-title">头像管理器</h2>
                       <button class="avatar-manager-close">&times;</button>
                   </div>
@@ -1895,40 +1936,57 @@
                               总数: <span id="total-count">0</span> | 已选: <span id="selected-count" class="stats-selected">0</span>
                           </div>
                       </div>
-                  </div>
-                  <div class="avatar-manager-body" id="avatar-list"></div>
-              </div>`;
-          document.body.appendChild(this.modal);
-      }
+	                  </div>
+	                  <div class="avatar-manager-body" id="avatar-list"></div>
+	              </div>`;
+	          this.root.append(this.modal);
+	          document.documentElement.appendChild(this.host);
+	      }
 
-      bindEvents() {
-          this.modal.querySelector('.avatar-manager-close').onclick = () => this.hide();
-          this.modal.onclick = (e) => { if (e.target === this.modal) this.hide(); };
-          this.modal.querySelector('#select-all-btn').onclick = () => this.selectAll();
-          this.modal.querySelector('#deselect-all-btn').onclick = () => this.deselectAll();
-          this.modal.querySelector('#restore-selected-btn').onclick = () => this.restoreSelected();
-          $$('.avatar-manager-tab-btn', this.modal).forEach(btn => {
-              btn.onclick = (e) => this.switchView(e.currentTarget.dataset.view);
-          });
-          document.addEventListener('keydown', (e) => {
-              if (e.key === 'Escape' && this.modal.style.display !== 'none') this.hide();
-          });
-      }
+	      bindEvents() {
+	          this.query('.avatar-manager-close').onclick = () => this.hide();
+	          this.modal.onclick = (e) => { if (e.target === this.modal) this.hide(); };
+	          this.query('#select-all-btn').onclick = () => this.selectAll();
+	          this.query('#deselect-all-btn').onclick = () => this.deselectAll();
+	          this.query('#restore-selected-btn').onclick = () => this.restoreSelected();
+	          this.queryAll('.avatar-manager-tab-btn').forEach(btn => {
+	              btn.onclick = (e) => this.switchView(e.currentTarget.dataset.view);
+	          });
+	          document.addEventListener('keydown', (e) => {
+	              if (e.key === 'Escape' && this.isOpen()) this.hide();
+	          });
+	      }
 
-      async switchView(view) {
-          if (this.currentView === view) return;
-          this.currentView = view;
-          $$('.avatar-manager-tab-btn', this.modal).forEach(btn => {
-              btn.classList.toggle('active', btn.dataset.view === view);
-          });
-          await this.refresh();
-      }
+	      query(selector) {
+	          return this.root.querySelector(selector);
+	      }
 
-      async loadDataFromDOM() {
-          this.avatarData = {};
-          const modifiedAvatars = currentSite.getAvatarElements().filter(el => !el.closest('#avatar-manager-modal'));
-          for (const el of modifiedAvatars) {
-              if (!el.dataset.ruaUserName || !(el.dataset.ruaOrgSrc || el.classList.contains('rua-replaced'))) continue;
+	      queryAll(selector) {
+	          return [...this.root.querySelectorAll(selector)];
+	      }
+
+	      isOpen() {
+	          return this.host && this.host.style.display !== 'none';
+	      }
+
+	      isElementInManager(element) {
+	          return Boolean(element && element.closest && element.closest('#rua-avatar-manager-host, #avatar-manager-modal'));
+	      }
+
+	      async switchView(view) {
+	          if (this.currentView === view) return;
+	          this.currentView = view;
+	          this.queryAll('.avatar-manager-tab-btn').forEach(btn => {
+	              btn.classList.toggle('active', btn.dataset.view === view);
+	          });
+	          await this.refresh();
+	      }
+
+	      async loadDataFromDOM() {
+	          this.avatarData = {};
+	          const modifiedAvatars = currentSite.getAvatarElements().filter(el => !this.isElementInManager(el));
+	          for (const el of modifiedAvatars) {
+	              if (!el.dataset.ruaUserName || !(el.dataset.ruaOrgSrc || el.classList.contains('rua-replaced'))) continue;
 
               const username = normalizeUserName(el.dataset.ruaUserName);
               if (host.includes("discord") && !isDiscordStrictUserName(username)) continue;
@@ -1947,11 +2005,11 @@
           }
       }
 
-      async loadFullListData() {
-          this.avatarData = {};
-          const storedData = sanitizeSiteAvatarValues(await getValue2(this.storageKey, {}));
-          const domOriginals = new Map();
-          const domAvatars = currentSite.getAvatarElements().filter(el => !el.closest('#avatar-manager-modal'));
+	      async loadFullListData() {
+	          this.avatarData = {};
+	          const storedData = sanitizeSiteAvatarValues(await getValue2(this.storageKey, {}));
+	          const domOriginals = new Map();
+	          const domAvatars = currentSite.getAvatarElements().filter(el => !this.isElementInManager(el));
           for (const el of domAvatars) {
               const username = normalizeUserName(el.dataset.ruaUserName);
               if (
@@ -1984,22 +2042,26 @@
           this.renderAvatarList();
       }
 
-      show() {
-          this.modal.style.display = 'block';
-          document.documentElement.classList.add('rua-modal-open');
-          this.switchView('currentPage').then(() => this.refresh());
-      }
+	      show() {
+	          this.host.style.display = 'block';
+	          this.host.style.pointerEvents = 'auto';
+	          if (this.currentView === 'currentPage') {
+	              void this.refresh();
+	          } else {
+	              void this.switchView('currentPage');
+	          }
+	      }
 
-      hide() {
-          this.modal.style.display = 'none';
-          document.documentElement.classList.remove('rua-modal-open');
-      }
+	      hide() {
+	          this.host.style.display = 'none';
+	          this.host.style.pointerEvents = 'none';
+	      }
 
-      renderAvatarList() {
-          const container = this.modal.querySelector('#avatar-list');
-          const usernames = Object.keys(this.avatarData);
-          this.modal.querySelector('#total-count').textContent = usernames.length;
-          this.updateSelectedCount();
+	      renderAvatarList() {
+	          const container = this.query('#avatar-list');
+	          const usernames = Object.keys(this.avatarData);
+	          this.query('#total-count').textContent = usernames.length;
+	          this.updateSelectedCount();
 
           if (usernames.length === 0) {
               const emptyText = this.currentView === 'fullList'
@@ -2191,15 +2253,15 @@
           this.updateSelectedCount();
       }
 
-      updateCheckboxes() {
-          $$('.avatar-card-checkbox', this.modal).forEach(checkbox => {
-              checkbox.checked = this.selectedUsers.has(checkbox.dataset.username);
-          });
-      }
+	      updateCheckboxes() {
+	          this.queryAll('.avatar-card-checkbox').forEach(checkbox => {
+	              checkbox.checked = this.selectedUsers.has(checkbox.dataset.username);
+	          });
+	      }
 
-      updateSelectedCount() {
-          this.modal.querySelector('#selected-count').textContent = this.selectedUsers.size;
-      }
+	      updateSelectedCount() {
+	          this.query('#selected-count').textContent = this.selectedUsers.size;
+	      }
   }
 
   /************************************************************************************************************************************************
@@ -4792,13 +4854,14 @@
       const reservedSources = getCurrentSiteAvatarSources(cachedValues);
       const isDiscordHost = host.includes("discord");
       const isTelegramHost = host.includes("telegram");
-      const avatars = currentSite
-        .getAvatarElements()
-        .filter(
-          (avatar) =>
-            !avatar.closest('#avatar-manager-modal') &&
-            !(isTelegramHost && isTelegramSymbolMenuElement(avatar))
-        );
+	      const avatars = currentSite
+	        .getAvatarElements()
+	        .filter(
+	          (avatar) =>
+	            !avatar.closest('#avatar-manager-modal') &&
+	            !avatar.closest('#rua-avatar-manager-host') &&
+	            !(isTelegramHost && isTelegramSymbolMenuElement(avatar))
+	        );
 
       for (const avatar of avatars) {
           if (avatar.dataset.ruaStatus === 'processed') continue;
@@ -5011,11 +5074,12 @@
         } else { // Generic for v2ex, linux.do
             avatarEl = target.closest('img.avatar, img[data-rua-user-name]');
         }
-        if (
-          avatarEl &&
-          !avatarEl.closest('#avatar-manager-modal') &&
-          (!is_discord || getTargetUserName(avatarEl))
-        ) {
+	        if (
+	          avatarEl &&
+	          !avatarEl.closest('#avatar-manager-modal') &&
+	          !avatarEl.closest('#rua-avatar-manager-host') &&
+	          (!is_discord || getTargetUserName(avatarEl))
+	        ) {
           addChangeButton(avatarEl);
         }
     });
